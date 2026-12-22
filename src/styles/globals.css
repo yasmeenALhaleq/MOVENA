@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+/* MOVENA design tokens — mirror of the Figma "Color" and "Space & Radius" variables.
+   Light is the customer site; [data-theme="dark"] is used by the seat screens and the admin. */
+@theme inline {
+  --color-burgundy: #542638;
+  --color-burgundy-hover: #6a3047;
+  --color-rose: #a34f62;
+  --color-champagne: #d6b987;
+  --color-midnight: #17151a;
+  --color-ivory: #f6f1e9;
+
+  --color-page: var(--page);
+  --color-deep: var(--deep);
+  --color-card: var(--card);
+  --color-raised: var(--raised);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-hair: var(--hair);
+  --color-strong: var(--strong);
+  --color-action: var(--action);
+  --color-action-hover: var(--action-hover);
+  --color-on-action: var(--on-action);
+  --color-positive: var(--positive);
+  --color-negative: var(--negative);
+  --color-warning: var(--warning);
+
+  --radius-tag: 6px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-panel: 20px;
+
+  --font-ar: "IBM Plex Sans Arabic", "Noto Sans Arabic", system-ui, sans-serif;
+  --font-en: "Inter", system-ui, sans-serif;
+  --font-num: "Inter", system-ui, sans-serif;
+  --font-brand: "Sora", "Inter", sans-serif;
+
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  --page: #f6f1e9;
+  --deep: #efe9df;
+  --card: #fdfbf7;
+  --raised: #efe9df;
+  --ink: #17151a;
+  --ink-2: #5e554a;
+  --ink-3: #7b7266;
+  --hair: rgb(23 21 26 / 0.08);
+  --strong: rgb(23 21 26 / 0.16);
+  --action: #542638;
+  --action-hover: #6a3047;
+  --on-action: #ffffff;
+  --positive: #2f7d5b;
+  --negative: #b3394a;
+  --warning: #9a6a1f;
+}
+
+[data-theme="dark"] {
+  --page: #141214;
+  --deep: #0f0e10;
+  --card: #1c1a1d;
+  --raised: #262327;
+  --ink: #efe9de;
+  --ink-2: #aba39b;
+  --ink-3: #8a8480;
+  --hair: rgb(239 233 222 / 0.08);
+  --strong: rgb(239 233 222 / 0.16);
+  --action: #efe9de;
+  --action-hover: #ffffff;
+  --on-action: #17151a;
+  --positive: #4cc38a;
+  --negative: #e5484d;
+  --warning: #d9a55a;
+}
+
+@layer base {
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-ar);
+  -webkit-font-smoothing: antialiased;
+}
+
+html[lang="en"] body {
+  font-family: var(--font-en);
+}
+
+/* Numbers, times, prices and seat codes always use Inter with tabular figures */
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.brand {
+  font-family: var(--font-brand);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-champagne);
+  outline-offset: 2px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 0.32s var(--ease-out-quint) both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.fade {
+  animation: fade 0.24s ease-out both;
+}
