@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ChevronLeft, Eye, Maximize2, Minus, Plus, RotateCcw, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, DoorOpen, Footprints, Smartphone, X } from 'lucide-react'
 import scene from '../assets/art/scene-desert.svg'
 import { useI18n } from '../i18n/I18n'
 import { showById } from '../data/schedule'
@@ -9,7 +9,7 @@ import type { SectionId } from '../data/catalog'
 import { showInfo } from '../lib/show'
 import { go, href } from '../lib/router'
 import { linesFor, useHold, useStore } from '../state/store'
-import { HallScene, type Mode, type SeatState } from '../hall/HallScene'
+import { FirstPersonHall, type SeatState, type Where } from '../hall/FirstPersonHall'
 import { SeatMap2D } from '../hall/SeatMap2D'
 import { Header } from '../components/Chrome'
 import { Button, HoldTimer, OfferTag, Price, SeatCode, cx } from '../components/ui'
@@ -23,7 +23,7 @@ export function SeatsPage({ showId }: { showId: string }) {
 }
 
 function Seats({ showId }: { showId: string }) {
-  const { t, L, dateLong, time, lang } = useI18n()
+  const { t, L, dateLong, time } = useI18n()
   const { draft, startShow, toggleSeat, setSeats, showToast, bookings } = useStore()
   const show = showById(showId)!
   const own = useMemo(() => bookings.filter((b) => b.showId === showId && b.status === 'confirmed').flatMap((b) => b.seats), [bookings, showId])
@@ -34,9 +34,9 @@ function Seats({ showId }: { showId: string }) {
 
   useEffect(() => startShow(showId), [showId, startShow])
 
-  const [mode, setMode] = useState<Mode>({ kind: 'overview' })
+  const [where, setWhere] = useState<Where>({ kind: 'walking' })
   const [view, setView] = useState<'3d' | '2d'>('3d')
-  const [focus, setFocus] = useState<string | null>(null)
+  const [gyro, setGyro] = useState(false)
   const [webgl] = useState(() => {
     try {
       const c = document.createElement('canvas')
@@ -45,12 +45,10 @@ function Seats({ showId }: { showId: string }) {
       return false
     }
   })
+  const touch = useMemo(() => matchMedia('(pointer: coarse)').matches, [])
+  const canGyro = touch && 'DeviceOrientationEvent' in window
   const stageRef = useRef<HTMLDivElement>(null)
-  const sceneRef = useRef<HallScene | null>(null)
-  const tagRefs = useRef(new Map<SectionId, HTMLElement>())
-  const popRef = useRef<HTMLDivElement>(null)
-  const focusRef = useRef<string | null>(null)
-  focusRef.current = focus
+  const hallRef = useRef<FirstPersonHall | null>(null)
 
   const states = useMemo(() => {
     const m = new Map<string, SeatState>()
@@ -66,94 +64,92 @@ function Seats({ showId }: { showId: string }) {
   useEffect(() => {
     if (hold === 0 && mine.length) {
       setSeats([])
-      setFocus(null)
-      setMode((m) => (m.kind === 'seat' ? { kind: 'overview' } : m))
+      hallRef.current?.standUp()
       showToast(t('hold_expired'))
     }
   }, [hold, mine.length, setSeats, showToast, t])
 
-  const clickSeat = useCallback(
+  /** tap on a seat inside the hall — returns true to walk there and sit */
+  const tapSeat = useCallback(
     (id: string) => {
       const st = statesRef.current.get(id) ?? 'avail'
       if (st === 'booked' || st === 'held') {
         showToast(t('seat_taken_toast', { c: seatCode(id) }))
-        return
+        return false
       }
+      if (st === 'mine') return true
       const r = toggleSeat(id)
-      if (r === 'max') showToast(t('max_reached', { n: tenant.maxSeats }))
-      else if (r === 'added') setFocus(id)
-      else if (focusRef.current === id) setFocus(null)
+      if (r === 'max') {
+        showToast(t('max_reached', { n: tenant.maxSeats }))
+        return false
+      }
+      return true
     },
     [toggleSeat, showToast, t],
   )
-  const clickRef = useRef(clickSeat)
-  clickRef.current = clickSeat
+  const tapRef = useRef(tapSeat)
+  tapRef.current = tapSeat
 
-  // overlay positions follow the camera every rendered frame
-  const placeOverlays = useCallback(() => {
-    const sc = sceneRef.current
-    if (!sc) return
-    tagRefs.current.forEach((el, sec) => {
-      const c = sc.sectionCenters.get(sec)
-      const p = c && sc.project(c.clone().setY(c.y + 0.6))
-      if (p) el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`
-    })
-    const f = focusRef.current
-    if (popRef.current && f) {
-      const v = sc.seatPos(f)
-      const p = v && sc.project(v)
-      if (p) {
-        const el = popRef.current
-        const W = el.parentElement!.clientWidth
-        const H = el.parentElement!.clientHeight
-        const w = el.offsetWidth,
-          h = el.offsetHeight
-        if (W < 640) {
-          // phones: dock the seat card above the bottom controls instead of floating it
-          el.style.transform = `translate(${(W - w) / 2}px, ${H - h - 64}px)`
-          return
-        }
-        const x = Math.min(Math.max(p.x - w / 2, 8), W - w - 8)
-        const above = p.y - h - 14
-        const y = above < 56 ? p.y + 18 : above
-        el.style.transform = `translate(${x}px, ${y}px)`
-      }
-    }
-  }, [])
+  /** 2D map / seat list: select or remove only */
+  const toggleFromList = useCallback(
+    (id: string) => {
+      const st = statesRef.current.get(id) ?? 'avail'
+      if (st === 'booked' || st === 'held') return showToast(t('seat_taken_toast', { c: seatCode(id) }))
+      const r = toggleSeat(id)
+      if (r === 'max') showToast(t('max_reached', { n: tenant.maxSeats }))
+      if (r === 'removed' && where.kind === 'seated' && where.seat === id) hallRef.current?.standUp()
+    },
+    [toggleSeat, showToast, t, where],
+  )
 
   useEffect(() => {
     if (!webgl || !stageRef.current) return
-    const sc = new HallScene(stageRef.current, {
+    const h = new FirstPersonHall(stageRef.current, {
       layout,
       states: statesRef.current,
       screenImage: movie.id === 'last-desert' ? scene : movie.poster,
       screenMode: movie.id === 'last-desert' ? 'wide' : 'poster',
       tint: movie.tint,
-      onSeatClick: (id) => clickRef.current(id),
-      onSectionClick: (s) => setMode({ kind: 'section', section: s }),
-      onHover: () => {},
-      onFrame: () => placeOverlays(),
+      onSeatTap: (id) => tapRef.current(id),
+      onWhere: (w) => setWhere(w),
     })
-    sceneRef.current = sc
+    hallRef.current = h
+    ;(window as unknown as { __hall?: FirstPersonHall }).__hall = h
     return () => {
-      sc.dispose()
-      sceneRef.current = null
+      h.dispose()
+      hallRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webgl, layout])
 
-  useEffect(() => sceneRef.current?.setStates(states), [states])
-  useEffect(() => sceneRef.current?.setMode(mode), [mode])
-  useEffect(() => placeOverlays(), [focus, mode, placeOverlays])
+  useEffect(() => hallRef.current?.setStates(states), [states])
   useEffect(() => {
     if (!webgl) setView('2d')
   }, [webgl])
 
+  const toggleGyro = async () => {
+    const h = hallRef.current
+    if (!h) return
+    if (gyro) {
+      h.disableGyro()
+      setGyro(false)
+      return
+    }
+    const ok = await h.enableGyro()
+    setGyro(ok)
+    if (!ok) showToast(t('gyro_denied'))
+  }
+
   const lines = linesFor(showId, mine)
   const total = lines.reduce((a, l) => a + l.price, 0)
-  const curSection = mode.kind === 'section' ? mode.section : mode.kind === 'seat' ? info.seats.find((s) => s.id === mode.seat)?.section : undefined
   const secName = (s: SectionId) => t(`sec_${s}` as 'sec_front')
   const seatSec = (id: string) => info.seats.find((s) => s.id === id)!
+  const seated = where.kind === 'seated' ? where.seat : null
+  const seatedMine = seated && mine.includes(seated) ? seated : null
+  const seatedLine = seatedMine ? lines.find((l) => l.seat === seatedMine) : null
+  const nextSeat = seated ? mine.find((s) => s !== seated) : undefined
+  const curSection = where.kind === 'aisle' ? where.section : seated ? seatSec(seated).section : undefined
+  const walking = where.kind === 'walking'
 
   const about = (id: string) => {
     const s = seatSec(id)
@@ -174,11 +170,20 @@ function Seats({ showId }: { showId: string }) {
     }
   }
 
-  const seatMode = mode.kind === 'seat' ? mode.seat : null
-  const nextSeat = seatMode ? mine.find((s) => s !== seatMode) : undefined
-  const review = () => go('/review')
+  const whereLabel =
+    where.kind === 'entrance'
+      ? t('where_entrance')
+      : where.kind === 'aisle'
+        ? t('where_aisle', { s: secName(where.section) })
+        : where.kind === 'row'
+          ? t('where_row', { r: where.row })
+          : where.kind === 'seated'
+            ? t('where_seated', { c: seatCode(where.seat) })
+            : t('walking')
 
-  /* ------------ panel content (desktop side panel / mobile below the stage) ------------ */
+  const review = () => go('/review')
+  const ghost = 'border border-white/20 bg-midnight/70 !text-ivory hover:!bg-white/10'
+
   const panel = (
     <div className="flex flex-col gap-5">
       <section>
@@ -189,18 +194,25 @@ function Seats({ showId }: { showId: string }) {
         {mine.length === 0 ? (
           <div className="mt-3 rounded-card border border-dashed border-strong p-4">
             <div className="text-[14px] font-medium">{t('no_seats_yet')}</div>
-            <p className="mt-1 text-[13px] leading-[1.6] text-ink-3">{t('no_seats_hint')}</p>
+            <p className="mt-1 text-[13px] leading-[1.6] text-ink-3">{touch ? t('hint_fp_touch') : t('hint_fp')}</p>
           </div>
         ) : (
           <ul className="mt-3 space-y-2">
             {lines.map((l) => (
-              <li key={l.seat} className="flex items-center gap-3 rounded-control border border-hair bg-raised/60 px-3 py-2">
-                <button onClick={() => setMode({ kind: 'seat', seat: l.seat })} title={t('view_here')}>
+              <li key={l.seat} className={cx('flex items-center gap-3 rounded-control border px-3 py-2', seated === l.seat ? 'border-champagne/50 bg-champagne/10' : 'border-hair bg-raised/60')}>
+                <button
+                  disabled={walking}
+                  title={t('view_here')}
+                  onClick={() => {
+                    setView('3d')
+                    hallRef.current?.goSeat(l.seat)
+                  }}
+                >
                   <SeatCode id={l.seat} tone="gold" />
                 </button>
                 <span className="flex-1 text-[13px] text-ink-2">{secName(l.section)}</span>
                 <Price price={l.price} base={l.base > l.price ? l.base : undefined} size="sm" />
-                <button onClick={() => clickSeat(l.seat)} aria-label={`${t('remove')} ${seatCode(l.seat)}`} className="flex h-7 w-7 items-center justify-center rounded-tag text-ink-3 hover:bg-white/10 hover:text-ink">
+                <button onClick={() => toggleFromList(l.seat)} aria-label={`${t('remove')} ${seatCode(l.seat)}`} className="flex h-7 w-7 items-center justify-center rounded-tag text-ink-3 hover:bg-white/10 hover:text-ink">
                   <X size={14} strokeWidth={1.75} />
                 </button>
               </li>
@@ -214,11 +226,11 @@ function Seats({ showId }: { showId: string }) {
         )}
       </section>
 
-      {seatMode && (
-        <section className="rise">
+      {seated && (
+        <section className="fade">
           <h3 className="text-[14px] font-medium">{t('about_seat')}</h3>
           {(() => {
-            const a = about(seatMode)
+            const a = about(seated)
             return (
               <dl className="mt-2 space-y-2 text-[13px]">
                 {[
@@ -244,11 +256,13 @@ function Seats({ showId }: { showId: string }) {
           {info.sections.map((s) => (
             <li key={s.id}>
               <button
+                disabled={walking}
+                title={t('walk_to', { s: secName(s.id) })}
                 onClick={() => {
                   setView('3d')
-                  setMode({ kind: 'section', section: s.id })
+                  hallRef.current?.goSection(s.id)
                 }}
-                className={cx('flex w-full items-center gap-3 rounded-control px-2 py-2 text-[14px] hover:bg-white/5', curSection === s.id && 'bg-white/5')}
+                className={cx('flex w-full items-center gap-3 rounded-control px-2 py-2 text-[14px] hover:bg-white/5 disabled:opacity-60', curSection === s.id && 'bg-white/5')}
               >
                 <span className="h-3 w-3 rounded-[3px]" style={{ background: SEC_COLOR[s.id] }} />
                 <span className="flex-1 text-start">{secName(s.id)}</span>
@@ -256,6 +270,7 @@ function Seats({ showId }: { showId: string }) {
                   {s.left} {t('left')}
                 </span>
                 <Price price={s.price} base={s.offer ? s.base : undefined} size="sm" />
+                <Footprints size={14} strokeWidth={1.75} className="text-ink-3" />
               </button>
             </li>
           ))}
@@ -279,35 +294,9 @@ function Seats({ showId }: { showId: string }) {
     </div>
   )
 
-  const crumbs = (
-    <nav className="flex max-w-full items-center gap-1 overflow-x-auto rounded-control bg-midnight/70 p-1 text-[12px] backdrop-blur" aria-label="breadcrumb">
-      <button onClick={() => setMode({ kind: 'overview' })} className={cx('whitespace-nowrap rounded-tag px-2.5 py-1.5', mode.kind === 'overview' ? 'bg-white/10 text-ivory' : 'text-ivory/60 hover:text-ivory')}>
-        {t('whole_hall')}
-      </button>
-      {curSection && (
-        <>
-          <ChevronLeft size={12} className="shrink-0 text-ivory/40 ltr:rotate-180" />
-          <button onClick={() => setMode({ kind: 'section', section: curSection })} className={cx('whitespace-nowrap rounded-tag px-2.5 py-1.5', mode.kind === 'section' ? 'bg-white/10 text-ivory' : 'text-ivory/60 hover:text-ivory')}>
-            {t('section_label', { s: secName(curSection) })}
-          </button>
-        </>
-      )}
-      {seatMode && (
-        <>
-          <ChevronLeft size={12} className="shrink-0 text-ivory/40 ltr:rotate-180" />
-          <span className="whitespace-nowrap rounded-tag bg-white/10 px-2.5 py-1.5 text-ivory">{t('view_from', { c: seatCode(seatMode) })}</span>
-        </>
-      )}
-    </nav>
-  )
-
-  const focusSeat = focus && mine.includes(focus) && mode.kind === 'section' && view === '3d' ? focus : null
-  const focusLine = focusSeat ? lines.find((l) => l.seat === focusSeat) : null
-
   return (
     <div data-theme="dark" className="min-h-screen bg-page text-ink">
       <Header tone="dark" active="movies" />
-      {/* flow bar */}
       <div className="border-b border-hair">
         <div className="mx-auto flex max-w-[1440px] items-center gap-3 px-4 py-3 md:px-16">
           <a href={href(`/movie/${movie.id}?branch=${branch.id}`)} aria-label={t('back')} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-strong hover:bg-raised">
@@ -334,132 +323,102 @@ function Seats({ showId }: { showId: string }) {
       </div>
 
       <main className="mx-auto grid max-w-[1440px] gap-0 md:grid-cols-[1fr_340px] md:gap-6 md:px-16 md:py-6">
-        {/* Stage */}
-        <div className="relative h-[58vh] min-h-[380px] min-w-0 overflow-hidden bg-deep md:h-[688px] md:rounded-panel md:border md:border-hair">
+        {/* The hall, seen through the customer's eyes */}
+        <div className="relative h-[64vh] min-h-[420px] min-w-0 overflow-hidden bg-deep md:h-[688px] md:rounded-panel md:border md:border-hair">
           <div ref={stageRef} className={cx('absolute inset-0', view === '2d' && 'invisible')} />
           {view === '2d' && (
             <div className="absolute inset-0">
-              <SeatMap2D layout={layout} states={states} onSeat={clickSeat} />
+              <SeatMap2D layout={layout} states={states} onSeat={toggleFromList} />
             </div>
           )}
 
-          {/* section tags (overview) */}
-          {view === '3d' &&
-            mode.kind === 'overview' &&
-            info.sections.map((s) => (
-              <button
-                key={s.id}
-                ref={(el) => {
-                  if (el) tagRefs.current.set(s.id, el)
-                  else tagRefs.current.delete(s.id)
-                }}
-                onClick={() => setMode({ kind: 'section', section: s.id })}
-                className="absolute left-0 top-0 rounded-control border border-white/15 bg-midnight/85 px-2 py-1 text-start md:px-3 md:py-2 text-ivory shadow-lg backdrop-blur transition-colors hover:border-champagne/60"
-                style={{ transform: 'translate(-9999px,0)' }}
-              >
-                <span className="flex items-center gap-2 text-[12px] font-medium md:text-[13px]">
-                  <span className="h-2 w-2 rounded-full" style={{ background: SEC_COLOR[s.id] }} />
-                  {secName(s.id)}
-                  <span className="num font-normal text-ivory/70 md:hidden">{s.price.toFixed(2)}</span>
+          {view === '3d' && (
+            <>
+              <div className="pointer-events-none absolute start-3 top-3 md:start-5 md:top-5">
+                <span className="inline-flex h-9 items-center gap-2 rounded-control bg-midnight/75 px-3 text-[13px] text-ivory backdrop-blur">
+                  {walking ? <Footprints size={15} strokeWidth={1.75} className="animate-pulse" /> : <span className="h-2 w-2 rounded-full bg-champagne" />}
+                  {whereLabel}
                 </span>
-                <span className="mt-0.5 hidden text-[11px] text-ivory/60 md:block">
-                  {t('from')} <span className="num text-ivory">{s.price.toFixed(2)}</span> {lang === 'ar' ? 'د.أ' : 'JOD'} · <span className="num">{s.left}</span> {t('left')}
-                </span>
-              </button>
-            ))}
+              </div>
 
-          {/* seat popover (section) */}
-          {focusSeat && focusLine && (
-            <div ref={popRef} className="fade absolute left-0 top-0 z-10 w-[min(300px,calc(100%-16px))] sm:w-[260px] rounded-card border border-white/15 bg-midnight/95 p-3 text-ivory shadow-2xl backdrop-blur" style={{ transform: 'translate(-9999px,0)' }}>
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[14px] font-medium">{t('row_seat', { r: seatSec(focusSeat).row, n: seatSec(focusSeat).n })}</div>
-                  <div className="text-[12px] text-ivory/60">
-                    {secName(focusLine.section)} · {about(focusSeat).mid ? t('middle_row') : t('side_row')}
+              {!seated && !walking && <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ivory/50" />}
+
+              {seated && (
+                <div className="fade pointer-events-none absolute end-3 top-14 max-w-[300px] rounded-card border border-white/10 bg-midnight/80 p-3 text-ivory backdrop-blur md:end-5 md:top-5">
+                  <div className="flex items-center gap-2 text-[14px] font-medium">
+                    {t('view_title')} <SeatCode id={seated} tone="gold" />
+                  </div>
+                  <p className="mt-1 text-[12px] leading-[1.6] text-ivory/70">{about(seated).body}</p>
+                </div>
+              )}
+
+              {seatedMine && seatedLine && (
+                <div className="fade absolute inset-x-3 bottom-[64px] mx-auto max-w-[360px] rounded-card border border-white/15 bg-midnight/90 p-3 text-ivory shadow-2xl backdrop-blur md:bottom-20">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[14px] font-medium">{t('row_seat', { r: seatSec(seatedMine).row, n: seatSec(seatedMine).n })}</div>
+                      <div className="text-[12px] text-ivory/60">
+                        {secName(seatedLine.section)} · {about(seatedMine).mid ? t('middle_row') : t('side_row')}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Price price={seatedLine.price} base={seatedLine.base > seatedLine.price ? seatedLine.base : undefined} tone="light" />
+                      {seatedLine.base > seatedLine.price && <OfferTag className="hidden !bg-champagne/15 !text-champagne sm:inline-flex" />}
+                    </div>
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <Button variant="light" size="sm" className="flex-1" disabled={walking} onClick={() => hallRef.current?.standUp()}>
+                      {t('stand_up')}
+                    </Button>
+                    {nextSeat && (
+                      <Button variant="ghost" size="sm" className={ghost} onClick={() => hallRef.current?.goSeat(nextSeat)}>
+                        {t('try_seat', { c: seatCode(nextSeat) })}
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" className={ghost} onClick={() => toggleFromList(seatedMine)}>
+                      {t('remove')}
+                    </Button>
                   </div>
                 </div>
-                <SeatCode id={focusSeat} tone="gold" />
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <Price price={focusLine.price} base={focusLine.base > focusLine.price ? focusLine.base : undefined} size="md" tone="light" />
-                {focusLine.base > focusLine.price && <OfferTag className="!bg-champagne/15 !text-champagne" />}
-              </div>
-              <div className="mt-3 flex gap-2">
-                <Button variant="light" size="sm" className="flex-1" onClick={() => setMode({ kind: 'seat', seat: focusSeat })}>
-                  <Eye size={14} strokeWidth={1.75} />
-                  {t('view_here')}
-                </Button>
-                <Button variant="ghost" size="sm" className="border border-white/15 !text-ivory hover:!bg-white/10" onClick={() => clickSeat(focusSeat)}>
-                  {t('remove')}
-                </Button>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
-          {/* breadcrumb */}
-          <div className="absolute start-3 top-3 max-w-[calc(100%-24px)] md:start-5 md:top-5">{crumbs}</div>
-
-          {/* seat view caption */}
-          {seatMode && view === '3d' && (
-            <div className="rise absolute end-3 top-16 max-w-[320px] rounded-card border border-white/10 bg-midnight/80 p-3 text-ivory backdrop-blur md:end-5 md:top-5">
-              <div className="flex items-center gap-2 text-[14px] font-medium">
-                {t('view_title')} <SeatCode id={seatMode} tone="gold" />
-              </div>
-              <p className="mt-1 text-[12px] leading-[1.6] text-ivory/70">{about(seatMode).body}</p>
+          <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-2 md:inset-x-5 md:bottom-5">
+            <div className="flex flex-wrap items-center gap-2">
+              {view === '3d' && !seatedMine && <div className="hidden max-w-[380px] rounded-control bg-midnight/70 px-3 py-2 text-[12px] text-ivory/75 backdrop-blur sm:block">{touch ? t('hint_fp_touch') : t('hint_fp')}</div>}
+              {view === '3d' && canGyro && (
+                <Button variant="ghost" size="sm" aria-pressed={gyro} className={cx(ghost, gyro && '!bg-champagne/20')} onClick={toggleGyro}>
+                  <Smartphone size={14} strokeWidth={1.75} />
+                  {gyro ? t('gyro_off') : t('gyro_on')}
+                </Button>
+              )}
             </div>
-          )}
-
-          {/* controls */}
-          <div className="absolute bottom-3 end-3 flex items-end gap-2 md:bottom-5 md:end-5">
-            {view === '3d' && mode.kind !== 'seat' && (
-              <div className="hidden flex-col overflow-hidden rounded-control border border-white/15 bg-midnight/80 text-ivory backdrop-blur sm:flex">
-                {[
-                  [Plus, () => sceneRef.current?.zoom(0.8), 'zoom in'],
-                  [Minus, () => sceneRef.current?.zoom(1.25), 'zoom out'],
-                  [RotateCcw, () => sceneRef.current?.rotate(0.25), 'rotate'],
-                  [RotateCw, () => sceneRef.current?.rotate(-0.25), 'rotate'],
-                  [Maximize2, () => sceneRef.current?.reset(), 'reset'],
-                ].map(([I, fn, l], i) => {
-                  const Icon = I as typeof Plus
-                  return (
-                    <button key={i} onClick={fn as () => void} aria-label={l as string} className="flex h-10 w-10 items-center justify-center hover:bg-white/10">
-                      <Icon size={16} strokeWidth={1.75} />
+            <div className="flex items-center gap-2">
+              {view === '3d' && where.kind !== 'entrance' && (
+                <button
+                  disabled={walking}
+                  onClick={() => hallRef.current?.goEntrance()}
+                  aria-label={t('back_entrance')}
+                  title={t('back_entrance')}
+                  className="flex h-10 w-10 items-center justify-center rounded-control border border-white/15 bg-midnight/80 text-ivory backdrop-blur hover:bg-white/10 disabled:opacity-50"
+                >
+                  <DoorOpen size={16} strokeWidth={1.75} />
+                </button>
+              )}
+              {webgl && (
+                <div className="flex rounded-control border border-white/15 bg-midnight/80 p-1 text-[12px] text-ivory backdrop-blur">
+                  {(['3d', '2d'] as const).map((v) => (
+                    <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={cx('h-8 whitespace-nowrap rounded-[7px] px-3', view === v ? 'bg-white/15' : 'text-ivory/60')}>
+                      {v === '3d' ? t('map_3d') : touch ? '2D' : t('map_2d')}
                     </button>
-                  )
-                })}
-              </div>
-            )}
-            {webgl && (
-              <div className="flex rounded-control border border-white/15 bg-midnight/80 p-1 text-[12px] text-ivory backdrop-blur">
-                {(['3d', '2d'] as const).map((v) => (
-                  <button key={v} onClick={() => setView(v)} aria-pressed={view === v} className={cx('h-8 rounded-[7px] px-3', view === v ? 'bg-white/15' : 'text-ivory/60')}>
-                    {v === '3d' ? t('map_3d') : t('map_2d')}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* hint / seat actions */}
-          <div className="absolute bottom-3 start-3 md:bottom-5 md:start-5">
-            {seatMode ? (
-              <div className="flex flex-wrap gap-2">
-                <Button variant="light" size="sm" onClick={() => setMode({ kind: 'section', section: seatSec(seatMode).section })}>
-                  {t('back_to_section')}
-                </Button>
-                {nextSeat && (
-                  <Button variant="ghost" size="sm" className="border border-white/20 bg-midnight/70 !text-ivory hover:!bg-white/10" onClick={() => setMode({ kind: 'seat', seat: nextSeat })}>
-                    {t('try_seat', { c: seatCode(nextSeat) })}
-                  </Button>
-                )}
-              </div>
-            ) : (
-              view === '3d' && <div className="hidden max-w-[360px] rounded-control bg-midnight/70 px-3 py-2 text-[12px] text-ivory/70 backdrop-blur sm:block">{mode.kind === 'overview' ? t('hint_overview') : t('hint_section')}</div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Panel */}
         <aside className="flex flex-col px-4 pb-32 pt-5 md:rounded-panel md:border md:border-hair md:bg-card md:p-5 md:pb-5">
           {panel}
           <div className="mt-auto hidden border-t border-hair pt-4 md:block">
@@ -474,11 +433,10 @@ function Seats({ showId }: { showId: string }) {
         </aside>
       </main>
 
-      {/* mobile bottom bar */}
       <div className="fixed inset-x-0 bottom-0 z-30 border-t border-hair bg-card/95 px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 backdrop-blur md:hidden">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <div className="text-[12px] text-ink-3">{mine.length ? mine.map(seatCode).join(' · ') : t('no_seats_yet')}</div>
+            <div className="truncate text-[12px] text-ink-3">{mine.length ? mine.map(seatCode).join(' · ') : t('no_seats_yet')}</div>
             <Price price={total} size="md" />
           </div>
           <Button arrow disabled={!mine.length} onClick={review}>

@@ -1,5 +1,5 @@
 import type { Layout } from '../data/hallLayout'
-import type { SeatState } from './HallScene'
+import type { SeatState } from './FirstPersonHall'
 import { useI18n } from '../i18n/I18n'
 
 const FILL: Record<SeatState, string> = { avail: '#7a2a3f', booked: '#3a3437', held: '#8a6a3a', mine: '#e7c992' }
