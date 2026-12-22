@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, DoorOpen, Footprints, Smartphone, X } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, DoorOpen, Footprints, Smartphone, X } from 'lucide-react'
 import scene from '../assets/art/scene-desert.svg'
 import { useI18n } from '../i18n/I18n'
 import { showById } from '../data/schedule'
@@ -150,6 +150,16 @@ function Seats({ showId }: { showId: string }) {
   const nextSeat = seated ? mine.find((s) => s !== seated) : undefined
   const curSection = where.kind === 'aisle' ? where.section : seated ? seatSec(seated).section : undefined
   const walking = where.kind === 'walking'
+  const nbRight = seatedMine ? hallRef.current?.neighbour(seatedMine, 'right') ?? null : null
+  const nbLeft = seatedMine ? hallRef.current?.neighbour(seatedMine, 'left') ?? null : null
+
+  /** change place: swap the seat I'm sitting in for the next free one on that side */
+  const moveSeat = (to: string | null) => {
+    if (!to || !seatedMine) return
+    const next = mine.includes(to) ? mine : mine.map((s) => (s === seatedMine ? to : s))
+    setSeats(next)
+    hallRef.current?.shiftSeat(to)
+  }
 
   const about = (id: string) => {
     const s = seatSec(id)
@@ -343,6 +353,28 @@ function Seats({ showId }: { showId: string }) {
 
               {!seated && !walking && <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ivory/50" />}
 
+              {/* turn your head (physical left / right, not flipped in RTL) */}
+              {!walking && (
+                <>
+                  <button
+                    onClick={() => hallRef.current?.turn(0.5)}
+                    aria-label={t('look_left')}
+                    title={t('look_left')}
+                    className="absolute left-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-midnight/60 text-ivory backdrop-blur transition-colors hover:bg-white/15 md:left-4"
+                  >
+                    <ChevronLeft size={20} strokeWidth={1.75} />
+                  </button>
+                  <button
+                    onClick={() => hallRef.current?.turn(-0.5)}
+                    aria-label={t('look_right')}
+                    title={t('look_right')}
+                    className="absolute right-2 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-midnight/60 text-ivory backdrop-blur transition-colors hover:bg-white/15 md:right-4"
+                  >
+                    <ChevronRight size={20} strokeWidth={1.75} />
+                  </button>
+                </>
+              )}
+
               {seated && (
                 <div className="fade pointer-events-none absolute end-3 top-14 max-w-[300px] rounded-card border border-white/10 bg-midnight/80 p-3 text-ivory backdrop-blur md:end-5 md:top-5">
                   <div className="flex items-center gap-2 text-[14px] font-medium">
@@ -366,7 +398,29 @@ function Seats({ showId }: { showId: string }) {
                       {seatedLine.base > seatedLine.price && <OfferTag className="hidden !bg-champagne/15 !text-champagne sm:inline-flex" />}
                     </div>
                   </div>
-                  <div className="mt-3 flex gap-2">
+                  {/* change place within the row — physical left on the left */}
+                  <div dir="ltr" className="mt-3 flex items-center gap-2">
+                    <button
+                      disabled={!nbLeft || walking}
+                      onClick={() => moveSeat(nbLeft)}
+                      aria-label={nbLeft ? t('move_to', { c: seatCode(nbLeft) }) : t('look_left')}
+                      className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-control border border-white/15 text-[12px] hover:bg-white/10 disabled:opacity-30"
+                    >
+                      <ChevronLeft size={16} strokeWidth={1.75} />
+                      <span dir="auto">{nbLeft ? t('move_left', { c: seatCode(nbLeft) }) : '—'}</span>
+                    </button>
+                    <SeatCode id={seatedMine} tone="gold" />
+                    <button
+                      disabled={!nbRight || walking}
+                      onClick={() => moveSeat(nbRight)}
+                      aria-label={nbRight ? t('move_to', { c: seatCode(nbRight) }) : t('look_right')}
+                      className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-control border border-white/15 text-[12px] hover:bg-white/10 disabled:opacity-30"
+                    >
+                      <span dir="auto">{nbRight ? t('move_right', { c: seatCode(nbRight) }) : '—'}</span>
+                      <ChevronRight size={16} strokeWidth={1.75} />
+                    </button>
+                  </div>
+                  <div className="mt-2 flex gap-2">
                     <Button variant="light" size="sm" className="flex-1" disabled={walking} onClick={() => hallRef.current?.standUp()}>
                       {t('stand_up')}
                     </Button>

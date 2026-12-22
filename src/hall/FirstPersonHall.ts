@@ -163,6 +163,7 @@ export class FirstPersonHall {
     window.addEventListener('pointerup', this.onUp)
     cv.addEventListener('pointermove', this.onHover)
     cv.addEventListener('pointerleave', () => this.setHover(null))
+    window.addEventListener('keydown', this.onKey)
 
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(el)
@@ -735,6 +736,41 @@ export class FirstPersonHall {
   }
   private afterSit: (() => void) | null = null
 
+  /** turn the head left/right (radians, + = left), smoothly */
+  turn(delta: number) {
+    if (this.walk || this.sitAnim) return
+    this.turnAnim = { from: this.dragYaw, to: this.dragYaw + delta, t0: performance.now(), dur: 420 }
+  }
+  private turnAnim: { from: number; to: number; t0: number; dur: number } | null = null
+
+  /** nearest free seat in the same row; side 'right'/'left' as seen facing the screen */
+  neighbour(id: string, side: 'right' | 'left'): string | null {
+    const s = this.byId.get(id)
+    if (!s) return null
+    const step = side === 'right' ? -1 : 1 // seat 1 is on the right
+    for (let n = s.n + step; n >= 1 && n <= s.row.n; n += step) {
+      const cand = s.row.r + n
+      const st = this.states.get(cand) ?? 'avail'
+      if (st === 'avail' || st === 'mine') return cand
+    }
+    return null
+  }
+
+  /** slide sideways from the current seat to another seat in the same row, staying seated */
+  shiftSeat(id: string) {
+    const to = this.byId.get(id)
+    if (!to || this.walk || this.sitAnim) return
+    if (this.where.kind !== 'seated') return this.goSeat(id)
+    const from = this.byId.get(this.where.seat)!
+    if (from.row !== to.row) return this.goSeat(id)
+    const eye = this.seatedEye(to)
+    const a = this.lookAtAngles(eye, this.screenTarget(to.x))
+    const dur = THREE.MathUtils.clamp(Math.abs(to.x - from.x) * 520, 500, 1600)
+    this.sitAnim = { from: this.camera.position.clone(), to: eye, yaw0: this.camera.rotation.y, yaw1: a.yaw, p0: this.camera.rotation.x, p1: a.pitch, t0: performance.now(), dur, after: { kind: 'seated', seat: id } }
+    this.here = { x: to.x, z: this.walkZ(to.row), row: to.row.idx }
+    this.setWhere({ kind: 'walking' })
+  }
+
   private setWhere(w: Where) {
     this.where = w
     this.opts.onWhere(w)
@@ -792,6 +828,12 @@ export class FirstPersonHall {
     this.gyro.pitch0 = this.gyro.pitch
   }
 
+  private onKey = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (e.key === 'ArrowLeft') this.turn(0.5)
+    else if (e.key === 'ArrowRight') this.turn(-0.5)
+  }
   private onDown = (e: PointerEvent) => {
     this.down = { x: e.clientX, y: e.clientY, yaw: this.dragYaw, pitch: this.dragPitch, moved: false }
     this.renderer.domElement.style.cursor = 'grabbing'
@@ -904,6 +946,7 @@ export class FirstPersonHall {
       this.camera.position.lerpVectors(a.from, a.to, e)
       // a small dip as you lower into the seat
       if (a.to.y < a.from.y) this.camera.position.y -= Math.sin(k * Math.PI) * 0.04
+      else if (Math.abs(a.to.y - a.from.y) < 0.01) this.camera.position.y += Math.sin(k * Math.PI) * 0.06
       this.camera.rotation.set(a.p0 + (a.p1 - a.p0) * e, a.yaw0 + angDiff(a.yaw0, a.yaw1) * e, 0)
       if (k >= 1) {
         this.sitAnim = null
@@ -918,6 +961,11 @@ export class FirstPersonHall {
       }
       this.dirty = true
     } else {
+      if (this.turnAnim) {
+        const k = Math.min(1, (now - this.turnAnim.t0) / this.turnAnim.dur)
+        this.dragYaw = this.turnAnim.from + (this.turnAnim.to - this.turnAnim.from) * smooth(k)
+        if (k >= 1) this.turnAnim = null
+      }
       // free look
       const gy = this.gyro.on && this.gyro.has ? angDiff(this.gyro.yaw0, this.gyro.yaw) : 0
       const gp = this.gyro.on && this.gyro.has ? this.gyro.pitch - this.gyro.pitch0 : 0
@@ -942,6 +990,7 @@ export class FirstPersonHall {
     this.disableGyro()
     window.removeEventListener('pointermove', this.onMove)
     window.removeEventListener('pointerup', this.onUp)
+    window.removeEventListener('keydown', this.onKey)
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh
       if (m.geometry) m.geometry.dispose()
